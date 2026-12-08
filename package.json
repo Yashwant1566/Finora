@@ -1,0 +1,25 @@
+{
+  "name": "finora",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FINORA — an agent-first AI personal finance workspace.",
+  "scripts": {
+    "install:all": "npm install --prefix backend && npm install --prefix frontend",
+    "dev": "node dev.mjs",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:web": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "db:migrate": "npm --prefix backend run db:migrate",
+    "db:migrate:undo": "npm --prefix backend run db:migrate:undo",
+    "db:status": "npm --prefix backend run db:status",
+    "infra:up": "docker compose --env-file backend/docker/.env -f backend/docker/docker-compose.yml up -d",
+    "infra:down": "docker compose --env-file backend/docker/.env -f backend/docker/docker-compose.yml down",
+    "infra:logs": "docker compose --env-file backend/docker/.env -f backend/docker/docker-compose.yml logs -f"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
