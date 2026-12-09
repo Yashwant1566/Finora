@@ -89,6 +89,101 @@ async def test_stub_selects_multi_tool_year_summary_for_general_transaction_ques
         }
 
 
+async def test_stub_selects_transaction_search_for_specific_rows() -> None:
+    provider = StubProvider()
+    tools = [
+        tool_spec("search_transactions"),
+        tool_spec("get_expense_summary"),
+    ]
+
+    dated = await provider.complete(
+        [LLMMessage(role="user", content="show transactions on 29/04/2026")],
+        tools,
+    )
+    assert [call.name for call in dated.tool_calls] == ["search_transactions"]
+    assert dated.tool_calls[0].arguments["start_date"] == "2026-04-29"
+    assert dated.tool_calls[0].arguments["end_date"] == "2026-04-29"
+
+    amount = await provider.complete(
+        [LLMMessage(role="user", content="what about 45000")],
+        tools,
+    )
+    assert amount.tool_calls[0].name == "search_transactions"
+    assert amount.tool_calls[0].arguments["min_amount"] == 45000
+    assert amount.tool_calls[0].arguments["max_amount"] == 45000
+
+    largest = await provider.complete(
+        [LLMMessage(role="user", content="what is my largest credit?")],
+        tools,
+    )
+    assert largest.tool_calls[0].name == "search_transactions"
+    assert largest.tool_calls[0].arguments["direction"] == "credit"
+    assert largest.tool_calls[0].arguments["sort"] == "amount_desc"
+    assert largest.tool_calls[0].arguments["limit"] == 1
+
+
+async def test_stub_narrates_transaction_search_rows_with_totals() -> None:
+    provider = StubProvider()
+    payload = {
+        "data_source": "imported_statements",
+        "synthetic": False,
+        "filters": {
+            "start_date": "2026-04-29",
+            "end_date": "2026-04-29",
+            "direction": None,
+            "financial_role": None,
+            "query": None,
+        },
+        "matched_count": 2,
+        "returned_count": 2,
+        "has_more": False,
+        "credit_total": 52000.0,
+        "debit_total": 45000.0,
+        "net_total": 7000.0,
+        "transactions": [
+            {
+                "transaction_date": "2026-04-29",
+                "description": "CEMTEX DEP BY SALARY",
+                "merchant": "CEMTEX",
+                "amount": 52000,
+                "direction": "credit",
+                "financial_role": "income",
+                "balance_after": 52651.26,
+            },
+            {
+                "transaction_date": "2026-04-29",
+                "description": "WDL TFR UPI/DR/746554993588/ANNASAH",
+                "merchant": "ANNASAH",
+                "amount": 45000,
+                "direction": "debit",
+                "financial_role": "transfer",
+                "balance_after": 7651.26,
+            },
+        ],
+    }
+    response = await provider.complete(
+        [
+            LLMMessage(role="user", content="what about 45000"),
+            LLMMessage(
+                role="tool",
+                content=json.dumps(payload),
+                tool_call_id="call-1",
+                name="search_transactions",
+            ),
+        ],
+        [],
+    )
+
+    content = response.content or ""
+    assert "2 matching transaction(s) on 2026-04-29" in content
+    assert "₹52,000 credit (income) on 2026-04-29" in content
+    assert "CEMTEX DEP BY SALARY" in content
+    assert "₹45,000 debit (transfer) on 2026-04-29" in content
+    assert "ANNASAH" in content
+    assert "balance after ₹7,651" in content
+    assert "credits ₹52,000, debits ₹45,000, net ₹7,000" in content
+
+
 async def test_stub_combines_overview_expense_and_categories_into_analysis() -> None:
     provider = StubProvider()
     overview = {

@@ -2,10 +2,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.financial import (
     FinancialDatabase,
+    FinancialDataError,
     FinancialReadService,
     format_inr_number,
     percent_change,
@@ -444,6 +446,103 @@ async def test_read_service_is_user_scoped_and_preserves_envelopes(tmp_path) -> 
         assert overview["overview"]["monthly_income"] == 5000
         assert overview["overview"]["monthly_spending"] == 1500
         assert overview["accounts"][0]["name"] == "HDFC Bank •••• 1234"
+    finally:
+        await database.aclose()
+
+
+async def test_search_transactions_returns_user_scoped_rows(tmp_path) -> None:
+    database, service, user_a, user_b = await build_fixture(tmp_path)
+    current_date = date(REAL_TODAY.year, REAL_TODAY.month, min(REAL_TODAY.day, 28))
+    current_key = current_date.isoformat()
+    previous_date = date(PREVIOUS_MONTH_END.year, PREVIOUS_MONTH_END.month, 10)
+    previous_key = previous_date.isoformat()
+    try:
+        day = await service.search_transactions(
+            str(user_a), start_date=current_key, end_date=current_key
+        )
+        assert day["data_source"] == "imported_statements"
+        assert day["synthetic"] is False
+        assert day["matched_count"] == 3
+        assert day["returned_count"] == 3
+        assert day["has_more"] is False
+        assert day["credit_total"] == 5000
+        assert day["debit_total"] == 1500
+        assert day["net_total"] == 3500
+        by_description = {row["description"]: row for row in day["transactions"]}
+        salary = by_description["Salary credit"]
+        assert salary["direction"] == "credit"
+        assert salary["financial_role"] == "income"
+        assert salary["balance_after"] == 19500
+        assert salary["category"] == "Uncategorised"
+
+        exact = await service.search_transactions(str(user_a), query="5000")
+        assert exact["matched_count"] == 1
+        assert exact["transactions"][0]["description"] == "Salary credit"
+
+        swiggy = await service.search_transactions(str(user_a), query="swiggy")
+        assert swiggy["matched_count"] == 2
+        assert {row["transaction_date"] for row in swiggy["transactions"]} == {
+            current_key,
+            previous_key,
+        }
+        assert all(row["merchant"] == "Swiggy" for row in swiggy["transactions"])
+
+        by_date_text = await service.search_transactions(
+            str(user_a), query=current_date.strftime("%d/%m/%Y")
+        )
+        assert by_date_text["matched_count"] == 3
+
+        transfers = await service.search_transactions(str(user_a), financial_role="transfer")
+        assert transfers["matched_count"] == 1
+        assert transfers["credit_total"] == 0
+        assert transfers["debit_total"] == 4000
+        transfer = transfers["transactions"][0]
+        assert transfer["amount"] == 4000
+        assert transfer["financial_role"] == "transfer"
+
+        credits = await service.search_transactions(str(user_a), direction="credit")
+        assert credits["matched_count"] == 1
+        assert credits["credit_total"] == 5000
+
+        largest = await service.search_transactions(
+            str(user_a), direction="debit", sort="amount_desc", limit=1
+        )
+        assert largest["matched_count"] == 8
+        assert largest["returned_count"] == 1
+        assert largest["has_more"] is True
+        assert largest["transactions"][0]["amount"] == 4000
+
+        next_page = await service.search_transactions(
+            str(user_a), direction="debit", sort="amount_desc", limit=1, offset=1
+        )
+        assert next_page["transactions"][0]["amount"] == 2000
+
+        historical = await service.search_transactions(
+            str(user_a), start_date=previous_key, end_date=previous_key
+        )
+        assert historical["matched_count"] == 3
+        assert historical["debit_total"] == 7000
+
+        other = await service.search_transactions(str(user_b), query="swiggy")
+        assert other["matched_count"] == 0
+        assert other["transactions"] == []
+        assert other["message"] == "No transactions matched the supplied filters."
+        other_all = await service.search_transactions(str(user_b))
+        assert other_all["matched_count"] == 1
+        assert other_all["transactions"][0]["description"] == "Unrelated user spending"
+
+        unknown = await service.search_transactions(str(uuid4()))
+        assert unknown["data_source"] == "none"
+        assert unknown["transactions"] == []
+
+        with pytest.raises(FinancialDataError):
+            await service.search_transactions(str(user_a), start_date="2026-13-01")
+        with pytest.raises(FinancialDataError):
+            await service.search_transactions(
+                str(user_a), start_date="2026-05-01", end_date="2026-04-01"
+            )
+        with pytest.raises(FinancialDataError):
+            await service.search_transactions(str(user_a), financial_role="savings")
     finally:
         await database.aclose()
 

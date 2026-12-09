@@ -14,6 +14,7 @@ READ_TOOL_NAMES = [
     "get_financial_overview",
     "get_recurring_payments",
     "get_savings_goals",
+    "search_transactions",
 ]
 
 WRITE_TOOL_NAMES = [
@@ -50,9 +51,9 @@ def test_registry_exposes_only_scoped_enabled_tools() -> None:
         READ_TOOL_NAMES + WRITE_TOOL_NAMES
     )
     assert registry.available_names([]) == []
-    assert len(registry.specs(["financial:read"])) == 8
+    assert len(registry.specs(["financial:read"])) == 9
     assert len(registry.specs(["financial:write"])) == 4
-    assert len(registry.specs(["financial:read", "financial:write"])) == 12
+    assert len(registry.specs(["financial:read", "financial:write"])) == 13
 
 
 def test_registry_metadata_includes_execution_mapping_and_approval() -> None:

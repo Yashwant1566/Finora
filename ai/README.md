@@ -2,17 +2,18 @@
 
 Internal FastAPI service that hosts FINORA's financial agent. It is never
 browser-facing. It connects to PostgreSQL only through a dedicated SELECT-only
-role for the eight financial read tools; it never receives the backend's
+role for the nine financial read tools; it never receives the backend's
 read-write database credentials.
 
 Phase 5 invokes this service from the backend conversation API. It runs a
 bounded provider → tool → observe loop and returns the final answer plus
-provider, model, iteration, usage, and tool metadata. Eight read tools execute
+provider, model, iteration, usage, and tool metadata. Nine read tools execute
 scoped queries directly against the read-only role. Four approval-gated write
-tools still call the authenticated backend gateway. The twelve model-visible
-tools cover confirmed transaction analytics, recurring commitments, budgets,
-savings goals, insights, and budget/goal writes. Reads return confirmed data or
-an explicit no-data state; they never substitute synthetic transactions.
+tools still call the authenticated backend gateway. The thirteen model-visible
+tools cover confirmed transaction analytics, individual transaction search,
+recurring commitments, budgets, savings goals, insights, and budget/goal writes.
+Reads return confirmed data or an explicit no-data state; they never substitute
+synthetic transactions.
 
 The AI service never receives statement PDFs, statement passwords, full account
 numbers, or staged review rows. The read-only role can see only the seven
@@ -27,14 +28,15 @@ backend approval, and the user decides it outside the model loop.
 | `app/agent/orchestrator.py` | Bounded provider → tool → observe loop with turn/total-call budgets |
 | `app/agent/executor.py` | Controlled tool execution: allow-list, scopes, args, timeout, parallel calls |
 | `app/agent/context.py` | System policy, trusted user context, history, memory placeholder, limits |
+| `app/agent/formatting.py` | Converts LaTeX-style model output to plain text for the chat UI |
 | `app/agent/memory.py` | Bounded history window (backend owns persistence) |
 | `app/agent/tools/base.py` | Tool contract: name, schema, kind, scopes, approval, version, execution mode, backend mapping |
 | `app/agent/tools/registry.py` | Scope/enablement-filtered tool allow-list and metadata |
 | `app/agent/tools/database.py` | Base class for read tools executed against the read-only role |
 | `app/agent/tools/gateway.py` | Tool implementation that calls the backend gateway (approval-gated writes) |
-| `app/agent/tools/demo/` | Twelve financial tools: eight direct-database reads plus four gateway writes |
+| `app/agent/tools/demo/` | Thirteen financial tools: nine direct-database reads plus four gateway writes |
 | `app/financial/database.py` | Async SQLAlchemy/asyncpg engine and read-only session boundary |
-| `app/financial/engine.py` | User-scoped queries and backend-compatible result envelopes for all eight reads |
+| `app/financial/engine.py` | User-scoped queries and backend-compatible result envelopes for all nine reads |
 | `app/financial/models.py` | Read-only mappings for the seven financial tables |
 | `app/financial/periods.py` | Shared period windows, rounding, and Indian number formatting |
 | `app/llm/base.py` | Provider-neutral messages, tool calls, usage, and response metadata |
@@ -60,11 +62,11 @@ Copy-Item .env.example .env
 #   psql "postgresql://postgres:<admin-password>@localhost:5432/finora" `
 #     -v ai_password='<strong-password>' -f scripts/create_readonly_role.sql
 # Then set AI_DATABASE_URL in .env to the same password.
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8010
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8100
 ```
 
 Use the port configured in `ai/.env` and set the backend's `AI_SERVICE_URL` to
-the same value. The examples in this repository use `8010`; the original
+the same value. The examples in this repository use `8100`; the original
 templates use `8000`.
 
 macOS/Linux activation:
@@ -114,15 +116,16 @@ message remains persisted.
 
 ## Tools
 
-The AI registry exposes twelve model-visible tools. All reads use
+The AI registry exposes thirteen model-visible tools. All reads use
 `financial:read`; all writes use `financial:write` and `requires_approval=True`.
 The original four tools keep version **`2.0.0`**; Phase 5 tools use **`1.0.0`**.
-Tool metadata reports `execution: "database"` for the eight reads and
+Tool metadata reports `execution: "database"` for the nine reads and
 `execution: "backend"` for the four writes.
 
 | Tool | Kind | Execution | Purpose |
 | --- | --- | --- | --- |
 | `get_financial_overview` | read | database | Net worth, assets, liabilities, income, spending, and savings rate |
+| `search_transactions` | read | database | Individual rows by date, amount, merchant, direction, or financial role, with totals and pagination |
 | `get_expense_summary` | read | database | Period spending, transaction count, average, top category, change |
 | `get_category_breakdown` | read | database | Per-category amounts, shares, and transaction counts |
 | `compare_spending_periods` | read | database | Totals, percentage change, and per-category differences |
@@ -158,7 +161,7 @@ data correctly and never claim a write happened before approval. Only confirmed
 
 ## Read-only database access
 
-The eight read tools execute in this service through `AI_DATABASE_URL`, which
+The nine read tools execute in this service through `AI_DATABASE_URL`, which
 must point at a dedicated PostgreSQL role:
 
 ```dotenv
@@ -220,15 +223,15 @@ ruff format --check .
 Health:
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8010/health
-Invoke-RestMethod http://127.0.0.1:8010/health/ready
+Invoke-RestMethod http://127.0.0.1:8100/health
+Invoke-RestMethod http://127.0.0.1:8100/health/ready
 ```
 
 Authenticated internal health (used by backend readiness):
 
 ```powershell
 $token = (Get-Content .env | Where-Object { $_ -like 'INTERNAL_SERVICE_TOKEN=*' }).Split('=',2)[1]
-Invoke-RestMethod http://127.0.0.1:8010/v1/internal/health -Headers @{ 'x-internal-service-token' = $token }
+Invoke-RestMethod http://127.0.0.1:8100/v1/internal/health -Headers @{ 'x-internal-service-token' = $token }
 ```
 
 A missing or incorrect token returns HTTP `401`. The same token is required by

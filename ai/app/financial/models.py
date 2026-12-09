@@ -1,7 +1,7 @@
 """Read-only SQLAlchemy mappings for the financial tables owned by the backend.
 
 The AI service never creates, migrates, or writes these tables. Only the
-columns required by the eight read tools are mapped. Relationships use
+columns required by the nine read tools are mapped. Relationships use
 ``lazy="raise"`` so an accidental asynchronous lazy load fails loudly instead
 of issuing hidden queries.
 """

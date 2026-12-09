@@ -133,7 +133,7 @@ remain part of the Phase 4 boundary:
   synthetic-data disclaimer.
 
 Consumers must never treat synthetic fallback as real bank data. The agent's
-eight read tools no longer use this gateway path: they execute directly against
+nine read tools no longer use this gateway path: they execute directly against
 a SELECT-only role and return confirmed-only results or `data_source: "none"`
 with a no-data message.
 

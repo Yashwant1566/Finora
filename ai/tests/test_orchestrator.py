@@ -93,6 +93,7 @@ async def test_context_separates_system_trusted_context_and_history() -> None:
     assert messages[2].content == "Hello"
     assert {tool.name for tool in tools} == {
         "get_financial_overview",
+        "search_transactions",
         "get_expense_summary",
         "get_category_breakdown",
         "compare_spending_periods",
@@ -102,6 +103,21 @@ async def test_context_separates_system_trusted_context_and_history() -> None:
         "get_financial_insights",
     }
     assert "test-internal-token" not in messages[0].content
+
+
+async def test_final_answer_strips_latex_math_markup() -> None:
+    provider = ScriptedProvider(
+        [
+            LLMResponse(
+                content=("$$\\text{Opening Balance} = 2,211.90 + 62.00 = \\mathbf{₹2,273.90}$$")
+            )
+        ]
+    )
+    orchestrator = build_orchestrator(provider, FakeToolGateway())
+
+    response = await orchestrator.run(turn_request("Reconcile my opening balance"))
+
+    assert response.message == "Opening Balance = 2,211.90 + 62.00 = ₹2,273.90"
 
 
 async def test_usage_is_aggregated_across_rounds() -> None:

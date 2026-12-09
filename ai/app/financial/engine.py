@@ -71,7 +71,7 @@ EPSILON = 2.220446049250313e-16
 
 
 class FinancialReads(Protocol):
-    """The eight read operations exposed to the agent tools."""
+    """The nine read operations exposed to the agent tools."""
 
     async def get_financial_overview(self, user_id: str) -> dict[str, Any]: ...
 
@@ -96,6 +96,22 @@ class FinancialReads(Protocol):
     async def get_savings_goals(self, user_id: str) -> dict[str, Any]: ...
 
     async def get_financial_insights(self, user_id: str) -> dict[str, Any]: ...
+
+    async def search_transactions(
+        self,
+        user_id: str,
+        *,
+        query: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        direction: str | None = None,
+        financial_role: str | None = None,
+        min_amount: float | None = None,
+        max_amount: float | None = None,
+        sort: str = "date_desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]: ...
 
 
 class FinancialDataError(RuntimeError):
@@ -303,6 +319,110 @@ def transaction_ref(transaction: TransactionRecord) -> dict[str, Any]:
         "category": _category_name(transaction),
         "merchant": transaction.merchant_name,
     }
+
+
+_TRANSACTION_ROLE_PREDICATES = {
+    "income": is_income_transaction,
+    "expense": is_spending_transaction,
+    "transfer": is_transfer_transaction,
+    "investment": is_investment_transaction,
+    "refund": is_refund_transaction,
+}
+
+
+def transaction_role(transaction: TransactionRecord) -> str:
+    """Return the effective role that summaries assign to one transaction."""
+    for role in ("transfer", "refund", "investment", "income", "expense"):
+        if _TRANSACTION_ROLE_PREDICATES[role](transaction):
+            return role
+    return transaction.financial_role or "other"
+
+
+def search_transaction_ref(transaction: TransactionRecord) -> dict[str, Any]:
+    """Return the row detail needed for transaction-level answers."""
+    return {
+        "transaction_id": transaction.id,
+        "transaction_date": _iso_date(transaction.transaction_date),
+        "description": str(transaction.description or "")[:200],
+        "merchant": transaction.merchant_name,
+        "category": _category_name(transaction),
+        "amount": _round2(transaction.amount),
+        "signed_amount": _round2(transaction.signed_amount),
+        "direction": transaction.direction,
+        "financial_role": transaction_role(transaction),
+        "balance_after": (
+            _round2(transaction.balance_after) if transaction.balance_after is not None else None
+        ),
+    }
+
+
+def _parse_search_date(value: str | None, label: str) -> date | None:
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError) as error:
+        raise FinancialDataError(f"Invalid {label} date: {value}") from error
+
+
+def _query_amount(text: str) -> float | None:
+    cleaned = text.strip().replace("₹", "").replace(",", "").replace(" ", "")
+    if not cleaned:
+        return None
+    try:
+        value = float(cleaned)
+    except ValueError:
+        return None
+    if value < 0:
+        return None
+    if value.is_integer() and 1900 <= value <= 2100:
+        # A bare year is a date reference, not an amount.
+        return None
+    return value
+
+
+def _transaction_search_text(transaction: TransactionRecord) -> str:
+    return " ".join(
+        (
+            transaction.description,
+            transaction.normalized_description,
+            transaction.merchant_name or "",
+            transaction.merchant_key or "",
+            _category_name(transaction),
+            transaction.category_slug or "",
+            transaction.financial_role or "",
+            transaction.direction,
+            _iso_date(transaction.transaction_date),
+            transaction.transaction_date.strftime("%d/%m/%Y"),
+            transaction.transaction_date.strftime("%d-%m-%Y"),
+            f"{transaction.amount:.2f}",
+            f"{transaction.amount:.0f}",
+        )
+    ).lower()
+
+
+def _matches_search_query(transaction: TransactionRecord, query: str) -> bool:
+    """Match free text against statement fields, dates, and exact amounts.
+
+    A query that is only a number (for example ``45000`` or ``₹45,000``)
+    matches the transaction amount directly, so amount follow-ups do not
+    depend on the amount appearing in the narration text.
+    """
+    tokens = query.lower().split()
+    if not tokens:
+        return True
+    amount = _query_amount(query)
+    if amount is not None:
+        return abs(transaction.amount - amount) < 0.01
+    haystack = _transaction_search_text(transaction)
+    for token in tokens:
+        token_amount = _query_amount(token)
+        if token_amount is not None:
+            if abs(transaction.amount - token_amount) >= 0.01:
+                return False
+        elif token not in haystack:
+            return False
+    return True
 
 
 def _in_window(transaction: TransactionRecord, window: Window) -> bool:
@@ -854,6 +974,120 @@ class FinancialReadService:
                 }
             )
         return summaries
+
+    def _search_transactions_payload(
+        self,
+        ledger: Ledger,
+        *,
+        query: str | None,
+        start_date: str | None,
+        end_date: str | None,
+        direction: str | None,
+        financial_role: str | None,
+        min_amount: float | None,
+        max_amount: float | None,
+        sort: str,
+        limit: int,
+        offset: int,
+        now: datetime,
+    ) -> dict[str, Any]:
+        if direction not in (None, "credit", "debit"):
+            raise FinancialDataError(f"Unsupported transaction direction: {direction}")
+        role_predicate = (
+            _TRANSACTION_ROLE_PREDICATES.get(financial_role) if financial_role else None
+        )
+        if financial_role and role_predicate is None:
+            raise FinancialDataError(f"Unsupported financial role: {financial_role}")
+        if sort not in ("date_desc", "date_asc", "amount_desc", "amount_asc"):
+            raise FinancialDataError(f"Unsupported transaction sort order: {sort}")
+        start = _parse_search_date(start_date, "start")
+        end = _parse_search_date(end_date, "end")
+        if start and end and start > end:
+            raise FinancialDataError("start_date must be on or before end_date")
+        if min_amount is not None and max_amount is not None and min_amount > max_amount:
+            raise FinancialDataError("min_amount must be less than or equal to max_amount")
+
+        state = ledger.data_state
+        filters = {
+            "query": query,
+            "start_date": _iso_date(start) if start else None,
+            "end_date": _iso_date(end) if end else None,
+            "direction": direction,
+            "financial_role": financial_role,
+            "min_amount": _round2(min_amount) if min_amount is not None else None,
+            "max_amount": _round2(max_amount) if max_amount is not None else None,
+            "sort": sort,
+        }
+        if state["transaction_count"] == 0:
+            return {
+                "data_source": "none",
+                "synthetic": False,
+                "currency": CURRENCY,
+                "message": NO_DATA_MESSAGE,
+                "filters": filters,
+                "matched_count": 0,
+                "returned_count": 0,
+                "limit": limit,
+                "offset": offset,
+                "has_more": False,
+                "credit_total": 0,
+                "debit_total": 0,
+                "net_total": 0,
+                "transactions": [],
+                "data_state": state,
+            }
+
+        matching = []
+        for row in ledger.transactions:
+            if start and row.transaction_date < start:
+                continue
+            if end and row.transaction_date > end:
+                continue
+            if direction and row.direction != direction:
+                continue
+            if role_predicate and not role_predicate(row):
+                continue
+            if min_amount is not None and row.amount < min_amount:
+                continue
+            if max_amount is not None and row.amount > max_amount:
+                continue
+            if query and not _matches_search_query(row, query):
+                continue
+            matching.append(row)
+
+        if sort == "date_asc":
+            matching.sort(key=lambda row: (row.transaction_date, row.row_index))
+        elif sort == "amount_desc":
+            matching.sort(
+                key=lambda row: (row.amount, row.transaction_date, row.row_index),
+                reverse=True,
+            )
+        elif sort == "amount_asc":
+            matching.sort(key=lambda row: (row.amount, row.transaction_date, row.row_index))
+        else:
+            matching.sort(
+                key=lambda row: (row.transaction_date, row.row_index),
+                reverse=True,
+            )
+
+        page = matching[offset : offset + limit]
+        credit_total = sum(row.amount for row in matching if row.direction == "credit")
+        debit_total = sum(row.amount for row in matching if row.direction == "debit")
+        payload: dict[str, Any] = {
+            "filters": filters,
+            "matched_count": len(matching),
+            "returned_count": len(page),
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(page) < len(matching),
+            "credit_total": _round2(credit_total),
+            "debit_total": _round2(debit_total),
+            "net_total": _round2(credit_total - debit_total),
+            "transactions": [search_transaction_ref(row) for row in page],
+        }
+        if not matching:
+            payload["message"] = "No transactions matched the supplied filters."
+        return _with_freshness(_base_envelope(ledger, now, payload), ledger, now)
 
     def _overview_payload(self, ledger: Ledger, now: datetime) -> dict[str, Any]:
         state = ledger.data_state
@@ -2092,6 +2326,39 @@ class FinancialReadService:
             budgets = await self._load_budgets(session, user_id)
             goals = await self._load_goals(session, user_id)
         return self._insights_payload(ledger, budgets, goals, now)
+
+    async def search_transactions(
+        self,
+        user_id: str,
+        *,
+        query: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        direction: str | None = None,
+        financial_role: str | None = None,
+        min_amount: float | None = None,
+        max_amount: float | None = None,
+        sort: str = "date_desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        now = self._now()
+        async with self._database.session() as session:
+            ledger = await self._load_ledger(session, user_id, now)
+        return self._search_transactions_payload(
+            ledger,
+            query=query,
+            start_date=start_date,
+            end_date=end_date,
+            direction=direction,
+            financial_role=financial_role,
+            min_amount=min_amount,
+            max_amount=max_amount,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+            now=now,
+        )
 
     async def _load_budgets(self, session: AsyncSession, user_id: str) -> list[BudgetRecord]:
         user_uuid = self._user_uuid(user_id)

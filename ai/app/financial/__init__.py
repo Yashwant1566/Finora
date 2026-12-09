@@ -1,7 +1,7 @@
 """Read-only financial database access for the agent's read tools.
 
 The AI service opens a dedicated PostgreSQL role with SELECT-only grants for the
-eight financial read tools. Writes, approvals, audit records, and user-facing
+nine financial read tools. Writes, approvals, audit records, and user-facing
 financial APIs remain owned by the backend.
 """
 

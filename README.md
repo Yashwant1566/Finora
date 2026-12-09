@@ -11,7 +11,7 @@ Phase 3 tool-calling agent, and Phase 4 statement import engine. Phase 5 turns
 confirmed statement transactions into deterministic financial intelligence:
 merchant normalization and category learning, analytics, recurring-payment
 detection, evidence-backed insights, monthly budgets, savings goals, derived
-financial memory, twelve agent tools, and an approval-first write path. Chat
+financial memory, thirteen agent tools, and an approval-first write path. Chat
 remains the primary experience; a contextual financial panel is secondary.
 
 ## What exists in Phase 5
@@ -63,7 +63,7 @@ remains the primary experience; a contextual financial panel is secondary.
   - all budget and goal mutations require explicit confirmation and are
     owner-scoped.
 - AI integration:
-  - twelve model-visible tools: eight read-only tools plus four approval-gated
+  - thirteen model-visible tools: nine read-only tools plus four approval-gated
     write tools;
   - reads execute directly in the AI service through a dedicated SELECT-only
     PostgreSQL role; writes create a pending approval bound to the exact
@@ -452,6 +452,7 @@ original statement text:
 | Tool | Kind | Scopes | Data |
 | --- | --- | --- | --- |
 | `get_financial_overview` | read | `financial:read` | Confirmed imports: net worth, income, spending, savings rate |
+| `search_transactions` | read | `financial:read` | Individual confirmed rows by date, amount, merchant, direction, or role, with totals |
 | `get_expense_summary` | read | `financial:read` | Confirmed period spending, count, average, change |
 | `get_category_breakdown` | read | `financial:read` | Confirmed category amounts, shares, counts |
 | `compare_spending_periods` | read | `financial:read` | Confirmed period comparison |
@@ -465,15 +466,14 @@ original statement text:
 | `update_savings_goal` | write | `financial:write` | **Approval required** before backend execution |
 | `demo_approval_probe` | write (not exposed) | `financial:read` | Dry-run approval-gate probe; no financial action |
 
-The original four tools keep version `2.0.0`; the eight Phase 5 read tools and
-four write tools use version `1.0.0`. All eight reads execute directly against
-the read-only PostgreSQL role, scoped by the backend-issued user id. When no
-confirmed rows exist, they return a no-data state rather than synthetic
-financial facts. A write call without an approval returns `approval_required`;
-the approval stores the exact validated arguments, and the backend recomputes a
-canonical SHA-256 hash before execution so consent for one payload cannot
-execute another. The AI registry exposes only the twelve model tools; the probe
-remains backend-only.
+The original four tools keep version `2.0.0`; the newer read and write tools use
+version `1.0.0`. All nine reads execute directly against the read-only
+PostgreSQL role, scoped by the backend-issued user id. When no confirmed rows
+exist, they return a no-data state rather than synthetic financial facts. A write
+call without an approval returns `approval_required`; the approval stores the
+exact validated arguments, and the backend recomputes a canonical SHA-256 hash
+before execution so consent for one payload cannot execute another. The AI
+registry exposes only the thirteen model tools; the probe remains backend-only.
 
 Read results carry `data_source: "imported_statements"` and `synthetic: false`,
 or `data_source: "none"` when no confirmed imports exist. Staged statement rows
@@ -673,7 +673,7 @@ than deployment settings.
 | `HOST`, `PORT` | Internal bind address and port |
 | `INTERNAL_SERVICE_TOKEN` | Must match the backend exactly |
 | `BACKEND_INTERNAL_URL` | Authenticated internal backend base URL |
-| `AI_DATABASE_URL` | Dedicated SELECT-only PostgreSQL URL for the eight read tools |
+| `AI_DATABASE_URL` | Dedicated SELECT-only PostgreSQL URL for the nine read tools |
 | `AI_DATABASE_POOL_SIZE`, `AI_DATABASE_MAX_OVERFLOW` | Read-only connection pool limits |
 | `AI_DATABASE_POOL_TIMEOUT_SECONDS` | Read-only pool acquisition timeout |
 | `BACKEND_TIMEOUT_SECONDS` | Internal HTTP timeout |
@@ -730,9 +730,10 @@ than deployment settings.
   imported transactions remain. Account deletion removes the user's statement
   directory explicitly.
 - Statement PDFs, passwords, and full account numbers are never placed in AI
-  context or logs. The agent receives only the financial tool aggregates.
+  context or logs. The agent receives only scoped financial tool results over
+  confirmed imports, including individual transaction rows when it searches them.
 - The AI service is internal-only. It holds a dedicated SELECT-only
-  PostgreSQL credential for the eight read tools and the internal service token
+  PostgreSQL credential for the nine read tools and the internal service token
   for the four write tools. It has no write database credentials and no
   arbitrary backend URL access.
 - The read-only role can only `SELECT` seven financial tables, cannot write or

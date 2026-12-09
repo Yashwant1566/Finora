@@ -1,17 +1,17 @@
 # Phase 5 verification
 
-Recorded: 2026-12-05; read-only database follow-up: 2026-12-08
+Recorded: 2026-12-05; read-only database follow-up: 2026-12-08; transaction-search follow-up: 2026-12-08
 
 This document records what was actually executed for Phase 5: the financial
 intelligence engine, deterministic classification and user corrections,
 analytics, recurring detection, insights, budgets, savings goals, derived
-financial memory, the twelve-tool agent surface, approval-first writes, the
+financial memory, the thirteen-tool agent surface, approval-first writes, the
 public financial API, and the contextual frontend panel.
 
-The 2026-12-08 follow-up moves the agent's eight financial read tools from
-backend HTTP calls to direct SQLAlchemy/asyncpg queries through a dedicated
-SELECT-only PostgreSQL role. Budget/goal writes, approvals, audit logging, and
-all public financial APIs remain backend-owned.
+The 2026-12-08 follow-up moves the agent's financial read tools from backend
+HTTP calls to direct SQLAlchemy/asyncpg queries through a dedicated SELECT-only
+PostgreSQL role. Budget/goal writes, approvals, audit logging, and all public
+financial APIs remain backend-owned.
 
 All data used for verification is bundled synthetic fixture data. No real bank
 statement, account number, credential, or money movement was involved.
@@ -23,13 +23,14 @@ statement, account number, credential, or money movement was involved.
 | Backend unit/API tests | **100 passed** (10 files), including **13 Phase 5 tests** and **3 financial-period tests** |
 | Frontend tests | **41 passed** (8 files) |
 | Frontend production build | **Passed** (285 modules; 479.82 kB JS / 139.72 kB gzip; 38.18 kB CSS / 7.89 kB gzip) |
-| AI service tests | **63 passed**, 1 upstream Starlette/httpx deprecation warning |
+| AI service tests | **72 passed**, 1 upstream Starlette/httpx deprecation warning |
 | Python lint and formatting | **Passed** (`ruff check`, `format --check`; 51 files formatted) |
 | Database migrations | **001–017 applied on primary and test DB; 0 pending** |
 | Backend liveness/readiness | **200 OK** (database, Redis, authenticated AI all up) |
-| AI health | **200 OK**; startup registry lists all 12 tools; readiness pings the read-only DB |
+| AI health | **200 OK**; startup registry lists all 13 tools; readiness pings the read-only DB |
 | AI read-only database role | **SELECT succeeds on 7 permitted tables; writes, DDL, and unpermitted tables fail** |
-| Read-tool parity | **All 8 payloads match the backend values**, except the internal `source_fingerprint` algorithm |
+| Read-tool parity | **All 8 original read payloads match the backend values**, except the internal `source_fingerprint` algorithm |
+| Live transaction-search read check | **29 Apr returns the exact ₹52,000 credit and ₹45,000 transfer; `45000` returns one row; Swiggy returns 10; largest credit is ₹52,000** |
 | Live Gemini direct-read agent check | **200 OK direct turn + 201 backend chat; 3 direct reads; exact 849-row totals** (model availability note below) |
 | Live Phase 5 end-to-end and security probe | **75/75 checks passed** |
 | Live statement page-limit check | **7/7 checks passed** (54 pages accepted and processed; 71 pages rejected) |
@@ -44,15 +45,15 @@ statement, account number, credential, or money movement was involved.
 - Host: Windows, PowerShell 5.1. Docker/WSL was unavailable; verification used
   the local PostgreSQL and Redis instances, matching the Phase 4 setup.
 - Backend: `http://localhost:4000` (Express binds IPv6 `::1`; use `localhost`).
-- AI service: `http://127.0.0.1:8010`, with
-  `AI_SERVICE_URL=http://localhost:8010` in the backend environment.
+- AI service: `http://127.0.0.1:8100`, with
+  `AI_SERVICE_URL=http://localhost:8100` in the backend environment.
 - Both services were restarted on the current code before the final probe. The AI
-  startup log lists all twelve tools:
+  startup log lists all thirteen tools:
   `compare_spending_periods`, `create_budget`, `create_savings_goal`,
   `get_budget_status`, `get_category_breakdown`, `get_expense_summary`,
   `get_financial_insights`, `get_financial_overview`,
-  `get_recurring_payments`, `get_savings_goals`, `update_budget`, and
-  `update_savings_goal`.
+  `get_recurring_payments`, `get_savings_goals`, `search_transactions`,
+  `update_budget`, and `update_savings_goal`.
 - The AI service connects to PostgreSQL only as `finora_ai_readonly`
   (`AI_DATABASE_URL`), a login role with no superuser/create privileges,
   `default_transaction_read_only = on`, and `SELECT` on exactly
@@ -100,11 +101,11 @@ npm run build
 
 # AI
 python -m pytest -q
-# 63 passed, 1 warning in 2.21s
+# 72 passed, 1 warning in 2.21s
 python -m ruff check app tests
 # All checks passed!
 python -m ruff format --check app tests
-# 51 files already formatted
+# 53 files already formatted
 ```
 
 The pytest warning is the upstream Starlette `TestClient` deprecation notice
@@ -135,7 +136,7 @@ for `httpx`; it does not affect results.
   utilization, approaching/exceeded alerts, update, archive, and history.
 - **Savings goals** — progress, remaining amount, target date, required monthly
   contribution, status, and an explicitly illustrative recent-savings scenario.
-- **Tool registry** — exactly twelve model-visible financial tools plus the
+- **Tool registry** — exactly thirteen model-visible financial tools plus the
   hidden `demo_approval_probe`; read/write kinds, versions, scopes, and
   approval flags match the contract.
 - **Approvals** — exact-argument binding, canonical hash mismatch rejection,
@@ -174,12 +175,12 @@ The production build passes with the values recorded above.
 
 ### AI service coverage
 
-The AI suite passes 63 tests, including coverage that:
+The AI suite passes 72 tests, including coverage that:
 
 - tool-call provider metadata such as Gemini thought signatures is parsed and
   echoed back unchanged on the next OpenAI-compatible request;
 
-- the eight read tools execute against a `FinancialReads` service in-process and
+- the nine read tools execute against a `FinancialReads` service in-process and
   never call the backend gateway, while the four write tools still use the
   gateway and return `approval_required`;
 
@@ -198,8 +199,13 @@ The AI suite passes 63 tests, including coverage that:
   SQLAlchemy engine with SQLite, including user isolation;
 
 - a live parity script called the backend internal gateway and the new engine
-  for the same user and compared all eight payloads. Every field matched; only
-  the internal `source_fingerprint` hash algorithm differs;
+  for the same user and compared all eight original payloads. Every field
+  matched; only the internal `source_fingerprint` hash algorithm differs;
+
+- `search_transactions` is covered for exact dates, text and numeric queries,
+  direction, financial role, amount ranges, sorting, pagination, invalid filters,
+  and a second user's isolation; the stub selects it for dated, amount, and
+  largest-credit questions and narrates each matching row with balances;
 
 - the dedicated PostgreSQL role can `SELECT` the seven permitted tables but
   rejects writes, DDL, and unpermitted tables with
@@ -217,14 +223,14 @@ The AI suite passes 63 tests, including coverage that:
   synthetic fallback is claimed;
 - approval-required write results are surfaced as consent requests, never as a
   completed write;
-- all twelve tool schemas, scopes, versions, execution modes, and backend tool
+- all thirteen tool schemas, scopes, versions, execution modes, and backend tool
   mappings match the registry;
 - the executor still enforces allow-listing, scopes, argument validation,
   timeouts, and bounded tool rounds.
 
 ### Read-only database follow-up (2026-12-08)
 
-The eight financial read tools now execute inside the AI service. The backend
+The financial read tools now execute inside the AI service. The backend
 still owns budget/goal writes, approvals, audit rows, statement processing, and
 all public financial APIs. Verification performed:
 
@@ -246,7 +252,7 @@ all public financial APIs. Verification performed:
   frontend **41/41**, frontend production build passed, Ruff check and format
   passed.
 - Restarted the AI service and confirmed both readiness surfaces:
-  `/health/ready` reports provider up, twelve tools registered, and
+  `/health/ready` reports provider up, twelve tools registered at that point, and
   `financialDatabase` up via the read-only role; backend `/health/ready` reports
   database, Redis, and AI service up.
 - Ran a live agent turn through `/v1/agent/turns` against the real read-only
@@ -287,6 +293,72 @@ all public financial APIs. Verification performed:
   them in the turn response and the backend stores them in assistant message
   metadata under `metadata.agent.tools`. Write execution and approval audit rows
   remain in the backend `tool_executions` ledger; the AI role cannot write them.
+
+### Transaction-search follow-up (2026-12-08)
+
+The agent previously had only period-level reads. For April 2026,
+`get_expense_summary("2026-04")` returned the period `start_date`/`end_date`,
+spending aggregates, and spending-only `transaction_refs`; it did not return
+income or transfer rows. Follow-ups about 29 April, ₹45,000, or Swiggy were then
+answered from the aggregate payload, reused the period start date as if it were
+a transaction date, claimed a missing row, or persisted `tools: []`. The
+underlying database was correct throughout: the 29 April rows, 10 Swiggy rows,
+and 147 credit rows were present.
+
+The fix adds the ninth read tool, `search_transactions`:
+
+- Filters: `query` (merchant, description, category, date text, or amount),
+  `start_date`, `end_date`, `direction`, `financial_role`, `min_amount`,
+  `max_amount`, `sort`, `limit`, and `offset`.
+- Returns full transaction rows with date, description, merchant, category,
+  amount, signed amount, direction, effective financial role, and balance after,
+  plus matched/returned counts, credit/debit/net totals, and `has_more`.
+- Every query is scoped by the trusted `ToolContext.user_id`, reads only
+  `status = 'imported'` rows through the SELECT-only role, and never writes.
+- A numeric query such as `45000` or `₹45,000` matches the amount directly, so
+  amount follow-ups do not depend on the amount appearing in narration text.
+- The system prompt now requires `search_transactions` for individual dates,
+  amounts, merchants, and largest/smallest credits or debits, and forbids
+  inferring individual rows from period summaries or period bounds.
+
+Live checks against the read-only role for the development user:
+
+- **2026-04-29:** 4 rows — ₹52,000 credit `CEMTEX DEP BY SALARY` (income,
+  balance ₹52,651.26), ₹45,000 debit `ANNASAH` (transfer, balance ₹7,651.26),
+  ₹130 Balaji, and ₹15 Mr. Credit total ₹52,000, debit total ₹45,145, net ₹6,855.
+- **Query `45000`:** one row — ₹45,000 debit transfer `ANNASAH`, balance
+  ₹7,651.26.
+- **Query `Swiggy`:** 10 rows totalling ₹1,471.00.
+- **Largest credits (`direction=credit`, `sort=amount_desc`):** 147 credit rows;
+  the largest is ₹52,000 on 2026-04-29.
+- **Unmatched query:** `matched_count: 0` with
+  `"No transactions matched the supplied filters."`
+- **Live agent reproduction:** created a fresh conversation and sent the five
+  failing questions through the real backend chat path with
+  `gemini-2.5-flash`. Every turn persisted `search_transactions` in
+  `metadata.agent.tools` and returned HTTP `201` in 2.6–4.1 seconds:
+  - “check transactions on 29/04/2026” listed the ₹52,000 salary credit,
+    ₹45,000 Annasah transfer, ₹130 Balaji, and ₹15 Mr rows with balances.
+  - “what about outgoing money on that day?” reported three debits totalling
+    ₹45,145.
+  - “what about 45000” returned the ₹45,000 Annasah transfer and ₹7,651.26
+    balance.
+  - “show me my Swiggy transactions” returned all 10 rows totalling ₹1,471.00.
+  - “what is my largest credit?” returned ₹52,000 on 29/04/2026.
+- **Answer formatting:** the system prompt forbids LaTeX/TeX math markup, and a
+  final-answer normalizer (`ai/app/agent/formatting.py`) converts any LaTeX the
+  model still emits (`$$...$$`, `\(...\)`, `\text{}`, `\mathbf{}`,
+  `\frac{}{}`, and stray braces) into plain text before the backend persists the
+  message. Unit and orchestrator tests cover the reconciliation-style answer
+  that previously reached the UI as raw LaTeX.
+- **Live formatting check:** asked the real backend chat path to “validate my
+  2026 transactions: opening balance, total credits, total debits, net change,
+  and closing balance”. The 931-character answer used plain text only — no
+  `$`, backslash commands, or braces — and reconciled ₹2,273.90 + ₹2,891.27 =
+  ₹5,165.17 against credits ₹3,13,336.50 and debits ₹3,10,445.23. It called
+  `search_transactions` twice and returned HTTP `201` in 48.7 seconds.
+- **Suites after the change:** AI **72/72**, Ruff check and format passed; the
+  restarted AI service reports **13 registered tools** and a ready read-only DB.
 
 ## Migrations
 
@@ -546,13 +618,14 @@ period keys, tool names, approval ids, and timings, not financial contents.
 | `POST` | `/v1/tool-approvals/:id/reject` | Owner-only; rejects with no execution |
 | `POST` | `/internal/v1/tools/execute` | Service-token boundary, scope checks, read execution, approval-required writes |
 
-Tool surface verified: eight direct-database reads
-(`get_financial_overview`, `get_expense_summary`, `get_category_breakdown`,
-`compare_spending_periods`, `get_recurring_payments`, `get_budget_status`,
-`get_savings_goals`, `get_financial_insights`) and four backend writes
+Tool surface verified: nine direct-database reads
+(`get_financial_overview`, `search_transactions`, `get_expense_summary`,
+`get_category_breakdown`, `compare_spending_periods`,
+`get_recurring_payments`, `get_budget_status`, `get_savings_goals`,
+`get_financial_insights`) and four backend writes
 (`create_budget`, `update_budget`, `create_savings_goal`,
 `update_savings_goal`) that always require approval. The original four read
-tools keep version `2.0.0` and the Phase 5 reads use version `1.0.0`; all reads
+tools keep version `2.0.0` and the newer reads use version `1.0.0`; all reads
 return confirmed-only data or an explicit no-data state. Tool metadata reports
 `execution: "database"` for reads and `execution: "backend"` for writes.
 
@@ -602,12 +675,13 @@ return confirmed-only data or an explicit no-data state. Tool metadata reports
 
 ### AI service and root
 
-- `ai/app/agent/tools/demo/tools.py` — twelve tool schemas; eight reads bound to
+- `ai/app/agent/tools/demo/tools.py` — thirteen tool schemas; nine reads bound to
   `FinancialReads`, four `financial:write` writes with `requires_approval`.
 - `ai/app/agent/tools/database.py`, `ai/app/agent/tools/base.py` — direct
   database-read base class and `execution` metadata.
 - `ai/app/financial/` — read-only SQLAlchemy models, async engine/session,
-  period helpers, merchant rules, and the full eight-tool read engine.
+  period helpers, merchant rules, and the full nine-tool read engine, including
+  transaction-level search.
 - `ai/app/container.py`, `ai/app/core/config.py`, `ai/app/api/routes/health.py`
   — database service wiring, `AI_DATABASE_URL`/pool settings, readiness ping,
   and cleanup.

@@ -38,7 +38,7 @@ Browser :5173
                                        ├─ Redis :6379
                                        ├─ Encrypted statement store
                                        │    backend/storage/statements
-                                       ├─ FastAPI :8010 (internal)
+                                       ├─ FastAPI :8100 (internal)
                                        │    ├─ POST /v1/agent/turns
                                        │    ├─ authenticated /v1/internal/health
                                        │    ├─ SELECT-only financial reads
@@ -56,7 +56,7 @@ review cookie, CSRF, and CORS settings. `CORS_ORIGIN` must list every developmen
 origin exactly, including the port.
 
 The AI service port depends on `ai/.env`; examples in this repository use
-`8010`, while the original examples use `8000`. Keep `AI_SERVICE_URL` in
+`8100`, while the original examples use `8000`. Keep `AI_SERVICE_URL` in
 `backend/.env` aligned with the port you actually start.
 
 ## Database migrations
@@ -444,7 +444,7 @@ Add cases for:
 ## Agent and tool development
 
 The backend remains the write execution and authorization authority. The AI
-service executes its eight read tools directly against a SELECT-only role and
+service executes its nine read tools directly against a SELECT-only role and
 forwards only the four approval-gated write tools to the backend gateway.
 
 ### Adding a tool
@@ -465,7 +465,7 @@ forwards only the four approval-gated write tools to the backend gateway.
    cross-user denial, and approval behavior. Add AI tests with a mocked provider
    and `FakeFinancialReads` for read execution, tool selection, and failure
    handling.
-5. Update documentation. All eight agent read tools return confirmed data or an
+5. Update documentation. All nine agent read tools return confirmed data or an
    explicit no-data state; none return synthetic financial facts.
 
 Rules:
@@ -592,7 +592,7 @@ Phase 5 coverage includes:
   change; 30-minute freshness behavior.
 - **Frontend**: financial API helpers, panel rendering and empty/error states,
   context toggle, category correction, and approval approve/reject flows.
-- **AI service**: twelve tool schemas, direct read-service engine, write scopes,
+- **AI service**: thirteen tool schemas, direct read-service engine, write scopes,
   approval-required behavior, argument validation, read-only isolation, and
   provider/tool-loop handling.
 

@@ -83,6 +83,43 @@ class StubProvider(LLMProvider):
             "goals",
         )
         budget_terms = ("budget", "budgets", "over budget", "budget status")
+        transaction_terms = (
+            "find transaction",
+            "find a transaction",
+            "find transactions",
+            "search transaction",
+            "search transactions",
+            "search for transaction",
+            "show transaction",
+            "show transactions",
+            "show me the transaction",
+            "show me transactions",
+            "list transaction",
+            "list transactions",
+            "transaction on",
+            "transactions on",
+            "transaction dated",
+            "transactions dated",
+            "specific transaction",
+        )
+        largest_credit_terms = (
+            "largest credit",
+            "biggest credit",
+            "highest credit",
+            "largest income",
+            "biggest income",
+            "highest income",
+        )
+        largest_debit_terms = (
+            "largest debit",
+            "biggest debit",
+            "highest debit",
+            "largest expense",
+            "biggest expense",
+            "highest expense",
+            "largest transaction",
+            "biggest transaction",
+        )
         category_terms = ("category", "categories", "breakdown", "where did my money go")
         summary_terms = (
             "summary",
@@ -126,6 +163,17 @@ class StubProvider(LLMProvider):
         wants_summary = any(term in text for term in summary_terms)
         wants_expenses = any(term in text for term in expense_terms)
         wants_overview = any(term in text for term in overview_terms)
+        wants_largest_credit = any(term in text for term in largest_credit_terms)
+        wants_largest_debit = any(term in text for term in largest_debit_terms)
+        search_date = StubProvider._extract_search_date(text)
+        search_amount = StubProvider._extract_search_amount(text)
+        wants_search = (
+            any(term in text for term in transaction_terms)
+            or search_date is not None
+            or wants_largest_credit
+            or wants_largest_debit
+            or (search_amount is not None and search_amount >= 1000)
+        )
 
         period_a = StubProvider._infer_period(text, wants_summary=wants_summary)
         period_b = "last_month" if period_a != "last_month" else "last_30_days"
@@ -153,6 +201,23 @@ class StubProvider(LLMProvider):
 
         if wants_budget and "get_budget_status" in available:
             return [("get_budget_status", {})]
+
+        if wants_search and "search_transactions" in available:
+            search_args: dict[str, object] = {"limit": 20}
+            if search_date is not None:
+                search_args["start_date"] = search_date
+                search_args["end_date"] = search_date
+            if wants_largest_credit:
+                search_args.update({"direction": "credit", "sort": "amount_desc", "limit": 1})
+            elif wants_largest_debit:
+                search_args.update({"direction": "debit", "sort": "amount_desc", "limit": 1})
+            if search_amount is not None and search_amount >= 1000:
+                search_args["min_amount"] = search_amount
+                search_args["max_amount"] = search_amount
+            merchant = StubProvider._extract_search_merchant(text)
+            if merchant:
+                search_args["query"] = merchant
+            return [("search_transactions", search_args)]
 
         if wants_summary:
             calls = []
@@ -204,6 +269,53 @@ class StubProvider(LLMProvider):
         return "current_month"
 
     @staticmethod
+    def _extract_search_date(text: str) -> str | None:
+        iso = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", text)
+        if iso:
+            value = iso.group(0)
+        else:
+            dmy = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", text)
+            if dmy is None:
+                return None
+            value = f"{int(dmy.group(3)):04d}-{int(dmy.group(2)):02d}-{int(dmy.group(1)):02d}"
+        try:
+            date.fromisoformat(value)
+        except ValueError:
+            return None
+        return value
+
+    @staticmethod
+    def _extract_search_amount(text: str) -> float | None:
+        cleaned = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", " ", text)
+        cleaned = re.sub(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b", " ", cleaned)
+        for match in re.finditer(
+            r"(?:₹|rs\.?|inr)?\s*([0-9][0-9,]{2,})(?:\.\d+)?",
+            cleaned,
+            re.IGNORECASE,
+        ):
+            raw = match.group(1).replace(",", "")
+            try:
+                value = float(raw)
+            except ValueError:
+                continue
+            if value >= 100 and not (1900 <= value <= 2100):
+                return value
+        return None
+
+    @staticmethod
+    def _extract_search_merchant(text: str) -> str | None:
+        match = re.search(
+            r"\b(?:at|to|from|merchant|with)\s+([a-z][a-z0-9&.'-]{2,})(?=\s|$|[,.?!])",
+            text,
+        )
+        if match is None:
+            return None
+        candidate = match.group(1)
+        if candidate in {"my", "the", "this", "that", "all", "any", "please"}:
+            return None
+        return candidate
+
+    @staticmethod
     def _after_tools(messages: Sequence[LLMMessage]) -> str:
         tool_messages: list[LLMMessage] = []
         for message in reversed(messages):
@@ -235,6 +347,17 @@ class StubProvider(LLMProvider):
         usable = [payload for payload in payloads if not payload.get("error")]
         if not usable:
             return "I couldn't retrieve that financial information right now. Please try again."
+
+        search = next(
+            (
+                payload
+                for payload in usable
+                if "matched_count" in payload and isinstance(payload.get("transactions"), list)
+            ),
+            None,
+        )
+        if search is not None:
+            return StubProvider._search_analysis(search)
 
         expense = next(
             (
@@ -291,6 +414,74 @@ class StubProvider(LLMProvider):
             if payload.get("period") == "current_year" and start_date.year == end_date.year:
                 return f"{start_date.strftime('%B')}–{end_date.strftime('%B')} {end_date.year}"
         return str(label)
+
+    @staticmethod
+    def _search_analysis(payload: dict) -> str:
+        rows = payload.get("transactions") or []
+        if not rows:
+            message = payload.get("message")
+            if payload.get("data_source") == "none":
+                return str(message or "No confirmed transactions were found.")
+            return str(message or "No transactions matched the supplied filters.")
+
+        matched = payload.get("matched_count", len(rows))
+        filters = payload.get("filters")
+        filters = filters if isinstance(filters, dict) else {}
+        scope_parts: list[str] = []
+        start = filters.get("start_date")
+        end = filters.get("end_date")
+        if start and end and start == end:
+            scope_parts.append(f"on {start}")
+        elif start and end:
+            scope_parts.append(f"between {start} and {end}")
+        elif start:
+            scope_parts.append(f"on or after {start}")
+        elif end:
+            scope_parts.append(f"on or before {end}")
+        if filters.get("financial_role"):
+            scope_parts.append(f"for {filters['financial_role']}")
+        if filters.get("direction"):
+            scope_parts.append(f"{filters['direction']} only")
+        if filters.get("query"):
+            scope_parts.append(f"matching “{filters['query']}”")
+        scope = f" {' '.join(scope_parts)}" if scope_parts else ""
+
+        parts = [
+            f"I found {int(matched):,} matching transaction(s){scope} in your confirmed "
+            "statement imports."
+        ]
+        for row in rows[:10]:
+            amount = StubProvider._money(row.get("amount"))
+            description = row.get("description") or row.get("merchant") or "a transaction"
+            detail = (
+                f"{amount} {row.get('direction')} ({row.get('financial_role')}) on "
+                f"{row.get('transaction_date')} — {description}"
+            )
+            merchant = row.get("merchant")
+            if merchant and str(merchant).lower() not in str(description).lower():
+                detail += f" ({merchant})"
+            balance = row.get("balance_after")
+            if isinstance(balance, (int, float)):
+                detail += f"; balance after {StubProvider._money(balance)}"
+            parts.append(detail + ".")
+
+        if len(rows) > 10:
+            parts.append(f"Showing the first 10 of {len(rows)} returned rows.")
+        credit_total = payload.get("credit_total")
+        debit_total = payload.get("debit_total")
+        if isinstance(credit_total, (int, float)) and isinstance(debit_total, (int, float)):
+            totals = (
+                f"Totals across all {int(matched):,} matches: credits "
+                f"{StubProvider._money(credit_total)}, debits "
+                f"{StubProvider._money(debit_total)}"
+            )
+            net_total = payload.get("net_total")
+            if isinstance(net_total, (int, float)):
+                totals += f", net {StubProvider._money(net_total)}"
+            parts.append(totals + ".")
+        if payload.get("has_more"):
+            parts.append("More matches are available; increase offset to see them.")
+        return " ".join(parts)
 
     @staticmethod
     def _summary_analysis(

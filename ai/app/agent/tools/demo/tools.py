@@ -76,6 +76,37 @@ class BudgetStatusArgs(BaseModel):
     budget_id: Identifier | None = None
 
 
+class SearchTransactionsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str | None = Field(default=None, min_length=1, max_length=120)
+    start_date: IsoDate | None = None
+    end_date: IsoDate | None = None
+    direction: Literal["credit", "debit"] | None = None
+    financial_role: Literal["income", "expense", "transfer", "investment", "refund"] | None = None
+    min_amount: float | None = Field(default=None, ge=0, le=MONEY_LIMIT)
+    max_amount: float | None = Field(default=None, ge=0, le=MONEY_LIMIT)
+    sort: Literal["date_desc", "date_asc", "amount_desc", "amount_asc"] = "date_desc"
+    limit: int = Field(default=20, ge=1, le=50)
+    offset: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def require_consistent_ranges(self) -> "SearchTransactionsArgs":
+        if (
+            self.start_date is not None
+            and self.end_date is not None
+            and self.start_date > self.end_date
+        ):
+            raise ValueError("start_date must be on or before end_date")
+        if (
+            self.min_amount is not None
+            and self.max_amount is not None
+            and self.min_amount > self.max_amount
+        ):
+            raise ValueError("min_amount must be less than or equal to max_amount")
+        return self
+
+
 class BudgetCategoryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -165,6 +196,38 @@ class GetFinancialOverviewTool(DatabaseReadTool[EmptyArgs]):
 
     async def fetch(self, args: EmptyArgs, context: ToolContext) -> dict[str, Any]:
         return await self.reads.get_financial_overview(context.user_id)
+
+
+class SearchTransactionsTool(DatabaseReadTool[SearchTransactionsArgs]):
+    name = "search_transactions"
+    description = (
+        "Search individual confirmed imported bank-statement transactions by exact date "
+        "or date range, amount range, merchant or description text, direction (credit or "
+        "debit), or financial role (income, expense, transfer, investment, refund). Use "
+        "this for any question about a specific date, a specific amount, a merchant, or "
+        "the largest or smallest credit or debit. Returns full transaction rows with "
+        "date, description, merchant, amount, signed amount, direction, role, category, "
+        "and balance, plus matched totals and pagination. Read-only."
+    )
+    args_model = SearchTransactionsArgs
+    required_scopes = ("financial:read",)
+    kind = "read"
+    version = "1.0.0"
+
+    async def fetch(self, args: SearchTransactionsArgs, context: ToolContext) -> dict[str, Any]:
+        return await self.reads.search_transactions(
+            context.user_id,
+            query=args.query,
+            start_date=args.start_date,
+            end_date=args.end_date,
+            direction=args.direction,
+            financial_role=args.financial_role,
+            min_amount=args.min_amount,
+            max_amount=args.max_amount,
+            sort=args.sort,
+            limit=args.limit,
+            offset=args.offset,
+        )
 
 
 class GetExpenseSummaryTool(DatabaseReadTool[PeriodArgs]):
@@ -348,10 +411,11 @@ class UpdateSavingsGoalTool(GatewayTool[UpdateSavingsGoalArgs]):
 
 
 def build_demo_tools(gateway: ToolGateway, reads: FinancialReads) -> list[Tool]:
-    """Eight direct-database reads plus four approval-gated backend writes."""
+    """Nine direct-database reads plus four approval-gated backend writes."""
 
     return [
         GetFinancialOverviewTool(reads),
+        SearchTransactionsTool(reads),
         GetExpenseSummaryTool(reads),
         GetCategoryBreakdownTool(reads),
         CompareSpendingPeriodsTool(reads),

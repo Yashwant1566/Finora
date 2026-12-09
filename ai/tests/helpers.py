@@ -156,6 +156,112 @@ class FakeFinancialReads:
             "data_state": {"transaction_count": 891},
         }
 
+    async def search_transactions(
+        self,
+        user_id: str,
+        *,
+        query: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        direction: str | None = None,
+        financial_role: str | None = None,
+        min_amount: float | None = None,
+        max_amount: float | None = None,
+        sort: str = "date_desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        self._record(
+            "search_transactions",
+            user_id,
+            query=query,
+            start_date=start_date,
+            end_date=end_date,
+            direction=direction,
+            financial_role=financial_role,
+            min_amount=min_amount,
+            max_amount=max_amount,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
+        rows = [
+            {
+                "transaction_id": "11111111-1111-1111-1111-111111111111",
+                "transaction_date": "2026-04-29",
+                "description": "CEMTEX DEP BY SALARY",
+                "merchant": "CEMTEX",
+                "category": "Salary",
+                "amount": 52000.0,
+                "signed_amount": 52000.0,
+                "direction": "credit",
+                "financial_role": "income",
+                "balance_after": 52651.26,
+            },
+            {
+                "transaction_id": "22222222-2222-2222-2222-222222222222",
+                "transaction_date": "2026-04-29",
+                "description": "WDL TFR UPI/DR/746554993588/ANNASAH",
+                "merchant": "ANNASAH",
+                "category": "Transfers",
+                "amount": 45000.0,
+                "signed_amount": -45000.0,
+                "direction": "debit",
+                "financial_role": "transfer",
+                "balance_after": 7651.26,
+            },
+        ]
+        if start_date:
+            rows = [row for row in rows if row["transaction_date"] >= start_date]
+        if end_date:
+            rows = [row for row in rows if row["transaction_date"] <= end_date]
+        if direction:
+            rows = [row for row in rows if row["direction"] == direction]
+        if financial_role:
+            rows = [row for row in rows if row["financial_role"] == financial_role]
+        if min_amount is not None:
+            rows = [row for row in rows if row["amount"] >= min_amount]
+        if max_amount is not None:
+            rows = [row for row in rows if row["amount"] <= max_amount]
+        if query:
+            needle = query.lower()
+            rows = [
+                row
+                for row in rows
+                if needle in row["description"].lower()
+                or needle in (row["merchant"] or "").lower()
+                or needle.replace(",", "") == f"{row['amount']:.0f}"
+            ]
+        matched_count = len(rows)
+        page = rows[offset : offset + limit]
+        credit_total = sum(row["amount"] for row in page if row["direction"] == "credit")
+        debit_total = sum(row["amount"] for row in page if row["direction"] == "debit")
+        return {
+            "data_source": "imported_statements",
+            "synthetic": False,
+            "currency": "INR",
+            "filters": {
+                "query": query,
+                "start_date": start_date,
+                "end_date": end_date,
+                "direction": direction,
+                "financial_role": financial_role,
+                "min_amount": min_amount,
+                "max_amount": max_amount,
+                "sort": sort,
+            },
+            "matched_count": matched_count,
+            "returned_count": len(page),
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(page) < matched_count,
+            "credit_total": credit_total,
+            "debit_total": debit_total,
+            "net_total": credit_total - debit_total,
+            "transactions": page,
+            "data_state": {"transaction_count": 891},
+        }
+
 
 class FakeToolGateway:
     """In-memory stand-in for the authenticated backend write gateway."""

@@ -48,7 +48,7 @@ class _ToolExecutionResponse(BaseModel):
 class BackendToolClient:
     """Client for the authenticated backend tool gateway.
 
-    The eight financial read tools execute in this service against the dedicated
+    The nine financial read tools execute in this service against the dedicated
     read-only database role. This client is used only for the four
     approval-gated write tools. Every write call goes through one backend
     endpoint with the service token, the backend-issued user context, the

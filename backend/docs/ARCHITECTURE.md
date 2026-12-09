@@ -13,7 +13,7 @@ statements into confirmed, owner-scoped transactions. Phase 5 adds a
 analytics, recurring detection, insights, budgets, savings goals, derived
 financial memory, and approval-first write tools.
 
-The agent cannot write SQL or move money. Its eight financial read tools execute
+The agent cannot write SQL or move money. Its nine financial read tools execute
 owner-scoped SELECT queries through a dedicated read-only PostgreSQL role; the
 four write tools return through the authenticated backend gateway. Statement
 files, passwords, full account numbers, and staged review rows are never exposed
@@ -317,7 +317,7 @@ Design decisions:
 ## Tool gateway
 
 `POST /internal/v1/tools/execute` is the agent's write execution path. The AI
-service's eight read tools execute directly against the read-only role and no
+service's nine read tools execute directly against the read-only role and no
 longer use this gateway.
 
 Order of enforcement for a gateway call:
@@ -376,7 +376,7 @@ The Phase 5 engine lives in `backend/src/modules/financial` and
 `backend/src/modules/intelligence`. It remains backend-owned for writes,
 approvals, snapshots, audit, and every public financial API. The AI service
 contains a read-only port of the confirmed-ledger calculations for the agent's
-eight read tools; both implementations are deterministic and parity-tested.
+nine read tools; both implementations are deterministic and parity-tested.
 
 ### Transaction enrichment
 
@@ -461,23 +461,23 @@ The unique key is `(user_id, snapshot_type, period_key)`.
 
 ### Tool surface
 
-The registry holds twelve model-visible tools plus the hidden probe:
+The registry holds thirteen model-visible tools plus the hidden probe:
 
 | Kind | Tools | Scope | Execution |
 | --- | --- | --- | --- |
-| Read | `get_financial_overview`, `get_expense_summary`, `get_category_breakdown`, `compare_spending_periods`, `get_recurring_payments`, `get_budget_status`, `get_savings_goals`, `get_financial_insights` | `financial:read` | Immediate, direct read-only SQL from the AI service |
+| Read | `get_financial_overview`, `search_transactions`, `get_expense_summary`, `get_category_breakdown`, `compare_spending_periods`, `get_recurring_payments`, `get_budget_status`, `get_savings_goals`, `get_financial_insights` | `financial:read` | Immediate, direct read-only SQL from the AI service |
 | Write | `create_budget`, `update_budget`, `create_savings_goal`, `update_savings_goal` | `financial:write` | Approval required, executed by the backend |
 | Internal probe | `demo_approval_probe` | `financial:read` | Approval gate test only |
 
-The original four tools keep version `2.0.0`; Phase 5 tools use version `1.0.0`.
-All eight reads return confirmed data or an explicit no-data state. Conversations
-grant both `financial:read` and `financial:write`; the model receives write
-scopes so it can *request* an approval, but it can never create the approval
-decision.
+The original four tools keep version `2.0.0`; newer read and write tools use
+version `1.0.0`. All nine reads return confirmed data or an explicit no-data
+state. Conversations grant both `financial:read` and `financial:write`; the model
+receives write scopes so it can *request* an approval, but it can never create
+the approval decision.
 
 ## Financial data selection
 
-The agent's eight read tools no longer call the backend gateway. The AI service
+The agent's nine read tools no longer call the backend gateway. The AI service
 executes them through `app/financial/engine.py` against the dedicated
 `finora_ai_readonly` role:
 
@@ -487,10 +487,15 @@ executes them through `app/financial/engine.py` against the dedicated
    is read-only. Transfers and investments are separated from spending, income
    is derived from credits, and category shares, comparisons, recurring
    commitments, budgets, goals, and insights are computed in Python.
-3. Results carry the same envelope as the backend tools:
+3. Individual transaction questions use `search_transactions`, which filters the
+   same confirmed ledger by exact date or range, amount or range, merchant or
+   description text, direction, and financial role. It returns the matching rows
+   with full statement detail plus totals and pagination; period aggregates are
+   never used to infer an individual transaction.
+4. Results carry the same envelope as the backend tools:
    `data_source: "imported_statements"`, `synthetic: false`, `data_state`,
    `freshness`, and the applicable disclaimer.
-4. When the user has no confirmed rows, reads return `data_source: "none"` with
+5. When the user has no confirmed rows, reads return `data_source: "none"` with
    a plain no-data message. They never invent synthetic financial facts for the
    agent.
 
@@ -504,7 +509,7 @@ data to confirmed imports and never claim a write happened before approval.
 ## AI service boundaries
 
 - The AI service is internal-only. It holds a dedicated SELECT-only PostgreSQL
-  URL for the eight reads, plus the internal service token for the four write
+  URL for the nine reads, plus the internal service token for the four write
   tools. It has no write database credentials and no SQL tool.
 - The read-only role can `SELECT` seven financial tables, cannot write or run
   DDL, and starts every session with `default_transaction_read_only = on`.

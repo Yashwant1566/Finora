@@ -15,6 +15,7 @@ from ..llm.base import (
 from .context import ContextBuilder
 from .errors import AgentExecutionError
 from .executor import ToolExecutionOutcome, ToolExecutor
+from .formatting import plain_text_answer
 from .schemas import AgentTurnRequest, AgentTurnResponse, ToolExecutionRecord
 from .tools.base import ToolContext
 from .tools.registry import ToolRegistry
@@ -88,6 +89,7 @@ class AgentOrchestrator:
                         content = (response.content or "").strip()
                         if not content:
                             raise AgentExecutionError("The provider returned an empty response")
+                        content = plain_text_answer(content) or content
                         if response.finish_reason == "length":
                             logger.warning(
                                 "Language model response was truncated",
