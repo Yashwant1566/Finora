@@ -24,7 +24,7 @@ statement, account number, credential, or money movement was involved.
 | Frontend tests | **41 passed** (8 files) |
 | Frontend production build | **Passed** (285 modules; 479.82 kB JS / 139.72 kB gzip; 38.18 kB CSS / 7.89 kB gzip) |
 | AI service tests | **72 passed**, 1 upstream Starlette/httpx deprecation warning |
-| Python lint and formatting | **Passed** (`ruff check`, `format --check`; 51 files formatted) |
+| Python lint and formatting | **Passed** (`ruff check`, `format --check`; 53 files formatted) |
 | Database migrations | **001–017 applied on primary and test DB; 0 pending** |
 | Backend liveness/readiness | **200 OK** (database, Redis, authenticated AI all up) |
 | AI health | **200 OK**; startup registry lists all 13 tools; readiness pings the read-only DB |

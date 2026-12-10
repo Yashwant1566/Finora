@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 import AuthScreen from "./components/AuthScreen.jsx";
 import ChatView from "./components/ChatView.jsx";
+import LandingPage from "./components/LandingPage.jsx";
 import Sidebar from "./components/Sidebar.jsx";
 import StatementsView from "./components/statements/StatementsView.jsx";
 import { BrandMark, BrandWordmark } from "./components/Brand.jsx";
 import { useFinora } from "./hooks/useFinora.js";
+import {
+  APP_PATH,
+  isAppPath,
+  navigate,
+  usePathname,
+} from "./lib/navigation.js";
 
 function BootScreen() {
   return (
@@ -44,9 +51,23 @@ function BootError({ message, onRetry }) {
 
 export default function App() {
   const finora = useFinora();
+  const pathname = usePathname();
+  const appRoute = isAppPath(pathname);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [financialOpen, setFinancialOpen] = useState(false);
   const [view, setView] = useState("chat");
+
+  useEffect(() => {
+    if (!appRoute && pathname !== "/") {
+      navigate("/", { replace: true });
+    }
+  }, [appRoute, pathname]);
+
+  useEffect(() => {
+    if (appRoute && finora.status === "ready" && window.location.search) {
+      window.history.replaceState({}, "", APP_PATH);
+    }
+  }, [appRoute, finora.status]);
 
   useEffect(() => {
     if (!sidebarOpen) return undefined;
@@ -66,6 +87,32 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [financialOpen]);
 
+  const openApp = (mode = null) => {
+    navigate(mode ? `${APP_PATH}?mode=${mode}` : APP_PATH);
+  };
+
+  const handleLogout = async () => {
+    await finora.logout();
+    navigate("/");
+  };
+
+  const authMode =
+    new URLSearchParams(window.location.search).get("mode") === "register"
+      ? "register"
+      : "login";
+
+  if (!appRoute) {
+    return (
+      <LandingPage
+        authenticated={finora.status === "ready"}
+        onGetStarted={() =>
+          openApp(finora.status === "ready" ? null : "register")
+        }
+        onSignIn={() => openApp("login")}
+      />
+    );
+  }
+
   if (finora.status === "checking") {
     return <BootScreen />;
   }
@@ -73,6 +120,7 @@ export default function App() {
   if (finora.status === "unauthenticated") {
     return (
       <AuthScreen
+        initialMode={authMode}
         onLogin={finora.login}
         onRegister={finora.register}
         loading={finora.authLoading}
@@ -132,7 +180,7 @@ export default function App() {
           activeConversationId={finora.activeConversationId}
           onNewConversation={startNewConversation}
           onSelectConversation={selectConversation}
-          onLogout={finora.logout}
+          onLogout={handleLogout}
           user={finora.user}
           disabled={finora.sending}
           activeView={view}
@@ -161,7 +209,7 @@ export default function App() {
               onNewConversation={startNewConversation}
               onSelectConversation={selectConversation}
               onClose={() => setSidebarOpen(false)}
-              onLogout={finora.logout}
+              onLogout={handleLogout}
               user={finora.user}
               disabled={finora.sending}
               activeView={view}

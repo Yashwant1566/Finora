@@ -24,6 +24,7 @@
 @layer base {
   html {
     color-scheme: dark;
+    scroll-behavior: smooth;
   }
 
   body {
@@ -261,6 +262,37 @@
   animation-delay: 0.28s;
 }
 
+.landing-grid {
+  background-image:
+    linear-gradient(to right, rgba(124, 231, 187, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(124, 231, 187, 0.055) 1px, transparent 1px);
+  background-size: 64px 64px;
+  -webkit-mask-image: radial-gradient(
+    ellipse 70% 62% at 50% 0%,
+    black 28%,
+    transparent 76%
+  );
+  mask-image: radial-gradient(
+    ellipse 70% 62% at 50% 0%,
+    black 28%,
+    transparent 76%
+  );
+}
+
+.landing-float {
+  animation: landing-float 8s ease-in-out infinite;
+}
+
+@keyframes landing-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
 @keyframes thinking {
   0%,
   70%,
@@ -275,8 +307,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   .thinking-dot {
     animation: none;
     opacity: 0.65;
+  }
+
+  .landing-float {
+    animation: none;
   }
 }

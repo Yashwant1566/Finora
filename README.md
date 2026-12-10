@@ -17,7 +17,8 @@ remains the primary experience; a contextual financial panel is secondary.
 ## What exists in Phase 5
 
 - React 19 + Vite + Tailwind CSS 4 frontend with:
-  - the existing dark, conversational agent UI and auth flow;
+  - a public landing page at `/` and the dark, conversational agent workspace
+    at `/app`;
   - a **Statements** workspace alongside Chat for upload, review, and history;
   - a contextual **Financial context** panel toggled from the chat header,
     rendered as a large-screen column or a mobile slide-over;
@@ -257,11 +258,12 @@ This starts:
 - Express at `http://localhost:4000`
 - Vite at `http://localhost:5173`
 
-Open <http://localhost:5173>, create an account, and either start a
-conversation or open **Statements**. Try “Show my financial overview”, “How much
-did I spend last month?”, “Break down my spending by category”, or “Compare this
-month with last month”. Without a confirmed import, reads return an explicit
-no-data response.
+Open <http://localhost:5173> for the landing page, then choose **Get started**
+to create an account. The workspace lives at <http://localhost:5173/app>. Once
+inside, start a conversation or open **Statements**. Try “Show my financial
+overview”, “How much did I spend last month?”, “Break down my spending by
+category”, or “Compare this month with last month”. Without a confirmed import,
+reads return an explicit no-data response.
 
 To exercise the full statement path immediately, upload
 `backend/test/fixtures/statement-digital.pdf` in the Statements workspace,

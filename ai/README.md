@@ -171,6 +171,20 @@ AI_DATABASE_MAX_OVERFLOW=5
 AI_DATABASE_POOL_TIMEOUT_SECONDS=5.0
 ```
 
+On a managed Supabase project, connect through the pooler and append the
+project ref to the username (Supavisor uses it as the tenant identifier).
+The pooler also requires TLS:
+
+```dotenv
+AI_DATABASE_URL=postgresql+asyncpg://finora_ai_readonly.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?ssl=require
+```
+
+A custom role connected as `finora_ai_readonly` without the
+`.<project-ref>` suffix fails with `no tenant identifier provided`. When the
+backend and AI service share one pooler, keep
+`AI_DATABASE_POOL_SIZE + AI_DATABASE_MAX_OVERFLOW` below the pooler's
+connection limit.
+
 `scripts/create_readonly_role.sql` creates the role with `LOGIN`,
 `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS`, and
 `default_transaction_read_only = on`. It grants `CONNECT`, `USAGE` on the public

@@ -1,8 +1,5 @@
 import { Router } from "express";
-import {
-  loginRequestSchema,
-  registerRequestSchema,
-} from "@finora/contracts";
+import { loginRequestSchema, registerRequestSchema } from "@finora/contracts";
 import { validateBody } from "../../middleware/error.js";
 import {
   authRateLimiter,
@@ -57,9 +54,7 @@ authRouter.post(
   requireCsrf,
   async (req, res, next) => {
     try {
-      const result = await rotateRefreshSession(
-        req.cookies?.[REFRESH_COOKIE],
-      );
+      const result = await rotateRefreshSession(req.cookies?.[REFRESH_COOKIE]);
       sendSession(res, result);
     } catch (error) {
       clearAuthCookies(res);
@@ -68,12 +63,8 @@ authRouter.post(
   },
 );
 
-authRouter.post(
-  "/logout",
-  requireCsrf,
-  async (req, res) => {
-    await revokeRefreshSession(req.cookies?.[REFRESH_COOKIE]);
-    clearAuthCookies(res);
-    res.status(204).end();
-  },
-);
+authRouter.post("/logout", requireCsrf, async (req, res) => {
+  await revokeRefreshSession(req.cookies?.[REFRESH_COOKIE]);
+  clearAuthCookies(res);
+  res.status(204).end();
+});

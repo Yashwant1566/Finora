@@ -2,20 +2,12 @@ import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { config, serviceName } from "./config/env.js";
 import { logger } from "./config/logger.js";
-import {
-  closeDatabase,
-  verifyDatabaseConnection,
-} from "./db/sequelize.js";
+import { closeDatabase, verifyDatabaseConnection } from "./db/sequelize.js";
 import { closeRedisClient } from "./redis/client.js";
 import { closeAgentQueue } from "./queues/agent.queue.js";
-import {
-  purgeExpiredStatementFiles,
-} from "./modules/statements/statement.service.js";
+import { purgeExpiredStatementFiles } from "./modules/statements/statement.service.js";
 import { resumeInterruptedStatementImports } from "./modules/statements/statement.queue.js";
-import {
-  startAgentWorker,
-  stopAgentWorker,
-} from "./queues/agent.worker.js";
+import { startAgentWorker, stopAgentWorker } from "./queues/agent.worker.js";
 
 const app = createApp();
 const server = createServer(app);
@@ -60,7 +52,7 @@ async function start() {
 
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(config.port, config.host, () => {
+    server.listen(process.env.PORT, config.host, () => {
       server.off("error", reject);
       resolve();
     });
@@ -80,9 +72,12 @@ async function start() {
   // Resume uploads interrupted by a crash and enforce the statement-file
   // retention policy. The timer is unref'd so it never keeps the process alive.
   void maintainStatements();
-  statementRetentionTimer = setInterval(() => {
-    void maintainStatements();
-  }, 6 * 60 * 60 * 1000);
+  statementRetentionTimer = setInterval(
+    () => {
+      void maintainStatements();
+    },
+    6 * 60 * 60 * 1000,
+  );
   statementRetentionTimer.unref?.();
 }
 
@@ -133,7 +128,9 @@ process.on("unhandledRejection", (reason) => {
 });
 process.on("uncaughtException", (error) => {
   logger.fatal(
-    { err: { name: error?.name, message: error?.message, stack: error?.stack } },
+    {
+      err: { name: error?.name, message: error?.message, stack: error?.stack },
+    },
     "Uncaught exception",
   );
   void shutdown("uncaughtException", 1);
@@ -141,7 +138,9 @@ process.on("uncaughtException", (error) => {
 
 start().catch((error) => {
   logger.fatal(
-    { err: { name: error?.name, message: error?.message, stack: error?.stack } },
+    {
+      err: { name: error?.name, message: error?.message, stack: error?.stack },
+    },
     "Failed to start backend",
   );
   void shutdown("startup-failure", 1);
